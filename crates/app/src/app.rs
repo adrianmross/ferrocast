@@ -2159,11 +2159,36 @@ impl App {
         self.ext_ensure_loaded();
         v.extend(self.ext_command_items());
         // Settings → Advanced lists disabled commands by name: keep the titles of the ones dropped here
-        let disabled_titles: HashMap<String, String> =
-            v.iter().filter(|i| self.settings.is_disabled(&i.id)).map(|i| (i.id.clone(), i.title.clone())).collect();
+        let disabled_titles: HashMap<String, String> = v
+            .iter()
+            .filter(|i| self.item_hidden(i))
+            .flat_map(|i| match &i.kind {
+                Kind::App { path } => vec![(i.id.clone(), i.title.clone()), (crate::app_hide::path_id(path), i.title.clone())],
+                _ => vec![(i.id.clone(), i.title.clone())],
+            })
+            .collect();
         self.ctx.data_mut(|d| d.insert_temp(Id::new(DISABLED_TITLES), disabled_titles));
-        v.retain(|i| !self.settings.is_disabled(&i.id));
+        v.retain(|i| !self.item_hidden(i));
         self.base = v;
+        self.prune_hidden_files();
+    }
+
+    /// Disabled from results: any command by its id, an app also by its bundle path
+    /// (`app:/…` in settings), so hiding survives a bundle id change.
+    fn item_hidden(&self, i: &Item) -> bool {
+        let path = match &i.kind {
+            Kind::App { path } => Some(path.as_str()),
+            _ => None,
+        };
+        crate::app_hide::is_hidden_item(&self.settings, &i.id, path)
+    }
+
+    /// Drop Spotlight file results that are (or live inside) an app the user hid.
+    fn prune_hidden_files(&mut self) {
+        let hidden = crate::app_hide::hidden_app_paths(&self.settings, &self.apps);
+        if !hidden.is_empty() {
+            self.files.1.retain(|p| !crate::app_hide::hidden_path(p, &hidden));
+        }
     }
 
     // ------------------------------------------------------------- full screen
@@ -3756,7 +3781,10 @@ impl App {
                     self.apps = crate::app_trash::without_trashed(a, &self.trashed);
                     self.rebuild();
                 }
-                Msg::Files(q, f) => self.files = (q, f),
+                Msg::Files(q, f) => {
+                    self.files = (q, f);
+                    self.prune_hidden_files();
+                }
                 Msg::AnnotateLoaded(file, png) => {
                     if matches!(self.view(), View::Annotate { file: f, .. } if *f == file) {
                         match png.as_deref().and_then(|b| image::load_from_memory(b).ok()).map(|i| i.to_rgba8()) {

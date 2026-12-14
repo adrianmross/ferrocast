@@ -671,6 +671,97 @@ fn a_rescan_does_not_bring_a_trashed_app_back() {
     assert_eq!(app_titles(&app), ["Bar"], "it stays gone");
 }
 
+// ---- Hidden applications: Disable Command also keeps the app out of file results ----
+
+fn app_paths(app: &App) -> Vec<String> {
+    app.base
+        .iter()
+        .filter_map(|i| match &i.kind {
+            Kind::App { path } => Some(path.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_hidden_app_stays_out_of_app_and_file_results() {
+    let root = trash_root();
+    let webkit = bundle(&root.join("Web Apps"), "X.app");
+    let shim = bundle(&root.join("Chrome Apps.localized"), "X.app");
+    let mut app = trash_fixture(&[("X", &webkit, Some("me.example.x")), ("X", &shim, Some("com.example.chrome.x"))]);
+    app.bus.tx.send(Msg::Files("x".into(), vec![webkit.clone(), shim.clone(), root.join("x.pdf")])).unwrap();
+    app.drain();
+    // the shim is hidden by bundle id, as ⌘⇧D writes it
+    app.settings.command_mut("app:com.example.chrome.x").disabled = true;
+    app.rebuild();
+    assert_eq!(app_paths(&app), [webkit.to_string_lossy().to_string()]);
+    assert!(app.files.1.contains(&webkit) && app.files.1.contains(&root.join("x.pdf")));
+    assert!(!app.files.1.contains(&shim), "the hidden app is not a file result either");
+    app.query = "x".into();
+    let shown: Vec<String> = app
+        .sections()
+        .into_iter()
+        .flat_map(|s| s.items)
+        .filter_map(|i| match i.kind {
+            Kind::App { path } => Some(path),
+            Kind::File(path) => Some(path.to_string_lossy().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown.iter().filter(|p| p.contains("Chrome Apps")).count(), 0);
+}
+
+#[test]
+fn file_results_arriving_before_the_index_are_pruned_when_apps_land() {
+    let root = trash_root();
+    let shim = bundle(&root.join("Chrome Apps.localized"), "X.app");
+    let mut app = trash_fixture(&[]);
+    app.settings.command_mut("app:com.example.chrome.x").disabled = true;
+    // a bundle id resolves only once the index is in
+    app.bus.tx.send(Msg::Files("x".into(), vec![shim.clone()])).unwrap();
+    app.drain();
+    app.bus
+        .tx
+        .send(Msg::Apps(vec![ferrocast_macos::apps::AppInfo {
+            name: "X".into(),
+            path: shim.clone(),
+            bundle_id: Some("com.example.chrome.x".into()),
+            keywords: vec![],
+        }]))
+        .unwrap();
+    app.drain();
+    assert!(app.files.1.is_empty(), "the late index still prunes the earlier result");
+    assert_eq!(app_paths(&app), Vec::<String>::new());
+}
+
+#[test]
+fn an_app_hidden_by_path_is_dropped_like_a_bundle_id_hide() {
+    let root = trash_root();
+    let shim = bundle(&root.join("Chrome Apps.localized"), "X.app");
+    let mut app = trash_fixture(&[("X", &shim, Some("com.example.chrome.x"))]);
+    app.settings.command_mut(&format!("app:{}", shim.display())).disabled = true;
+    app.rebuild();
+    assert_eq!(app_paths(&app), Vec::<String>::new());
+    app.bus.tx.send(Msg::Files("x".into(), vec![shim.clone()])).unwrap();
+    app.drain();
+    assert!(app.files.1.is_empty());
+}
+
+#[test]
+fn a_sibling_bundle_with_the_same_name_is_not_caught() {
+    let root = trash_root();
+    let webkit = bundle(&root.join("Web Apps"), "X.app");
+    let shim = bundle(&root.join("Chrome Apps.localized"), "X.app");
+    let mut app = trash_fixture(&[("X", &webkit, Some("me.example.x")), ("X", &shim, Some("com.example.chrome.x"))]);
+    app.settings.command_mut("app:com.example.chrome.x").disabled = true;
+    app.rebuild();
+    // hiding one "X" leaves the other: same name, different bundle id
+    assert_eq!(app_paths(&app), [webkit.to_string_lossy().to_string()]);
+    app.bus.tx.send(Msg::Files("x".into(), vec![webkit.join("Contents/Info.plist"), shim.join("Contents/Info.plist")])).unwrap();
+    app.drain();
+    assert_eq!(app.files.1, [webkit.join("Contents/Info.plist")]);
+}
+
 #[test]
 fn command_backspace_on_a_selected_app_opens_the_confirmation_and_on_other_items_trashes_nothing() {
     let root = trash_root();
