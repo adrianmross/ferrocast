@@ -4200,7 +4200,13 @@ impl App {
                                 self.copy_text(&t);
                                 self.toast(toast);
                             }
-                            Outcome::Fail(toast) => self.toast(toast),
+                            Outcome::Fail(toast) => {
+                                // the launcher hides while translating: a toast alone would never be seen
+                                if !self.visible {
+                                    (self.fx.notify)("Ferrocast", &toast);
+                                }
+                                self.toast(toast)
+                            }
                         },
                     }
                     if web_fx.is_some() {
@@ -8497,6 +8503,8 @@ pub(crate) struct Effects {
     /// asked (real); never hides the launcher.
     pub(crate) paste_background: fn(&mut App, &str, bool),
     /// End the process (real: `process::exit`, which skips destructors).
+    /// Raise a macOS notification (title, message), for news the hidden launcher cannot show.
+    pub(crate) notify: fn(&str, &str),
     pub(crate) exit: fn(i32),
     /// Start the relaunch of the updated bundle at this path (it waits for this process to exit).
     pub(crate) relaunch: fn(&std::path::Path),
@@ -8587,6 +8595,8 @@ impl Effects {
                     });
                 }
             },
+            // the message is already in the user's language
+            notify: services::notify_verbatim,
             exit: |code| std::process::exit(code),
             relaunch: |path| {
                 // exit first: it releases the instance lock the relaunched copy needs

@@ -6,6 +6,9 @@ Each entry is one bullet under a `###` category (`Added`, `Changed`, `Fixed`, `R
 
 ## [Unreleased]
 
+### Fixed
+- **Failed translations are no longer silent**: when translating selected text failed, the error only appeared inside the hidden launcher, so you saw the animation and then nothing. A failed translation now raises a macOS notification with the reason. When Claude Code's sign-in has expired or is missing, the message tells you how to sign in again (run `claude` in Terminal and type /login); the AI chat shows the same hint. #translate
+
 ## [0.10.1] - 2026-11-11
 
 ### Fixed

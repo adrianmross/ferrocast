@@ -86,6 +86,17 @@ pub fn parse_anthropic_sse_line(line: &str) -> Sse {
 }
 
 /// One line of `claude -p --output-format stream-json --include-partial-messages`.
+/// Claude Code's error, with how to sign in again when its sign-in expired or is missing.
+fn claude_code_error_text(e: &str) -> String {
+    let l = e.to_lowercase();
+    let auth = ["failed to authenticate", "oauth", "not logged in", "/login", "authentication_error", "invalid api key"];
+    if auth.iter().any(|k| l.contains(k)) {
+        crate::i18n::trf("Sign in to Claude Code again: run `claude` in Terminal and type /login. ({e})", &[("e", e)])
+    } else {
+        e.to_string()
+    }
+}
+
 pub fn parse_claude_code_line(line: &str) -> Sse {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
         return Sse::Ignore;
@@ -100,7 +111,7 @@ pub fn parse_claude_code_line(line: &str) -> Sse {
         },
         Some("result") => {
             if v.get("is_error").and_then(|b| b.as_bool()).unwrap_or(false) {
-                Sse::Error(v.get("result").and_then(|r| r.as_str()).unwrap_or("Claude Code reported an error").to_string())
+                Sse::Error(claude_code_error_text(v.get("result").and_then(|r| r.as_str()).unwrap_or("Claude Code reported an error")))
             } else {
                 Sse::Done
             }
@@ -241,10 +252,18 @@ mod tests {
         );
         assert_eq!(parse_claude_code_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"hi there"}"#), Sse::Done);
         assert_eq!(
-            parse_claude_code_line(r#"{"type":"result","is_error":true,"result":"Not logged in"}"#),
-            Sse::Error("Not logged in".into())
+            parse_claude_code_line(r#"{"type":"result","is_error":true,"result":"Prompt is too long"}"#),
+            Sse::Error("Prompt is too long".into())
         );
         assert_eq!(parse_claude_code_line(r#"{"type":"system","subtype":"init"}"#), Sse::Ignore);
+        // an expired or missing sign-in tells the user how to sign in again, keeping Claude's own words
+        for e in ["Failed to authenticate: OAuth session expired and could not be refreshed", "Not logged in · Please run /login"] {
+            let line = serde_json::json!({"type": "result", "is_error": true, "result": e}).to_string();
+            assert_eq!(
+                parse_claude_code_line(&line),
+                Sse::Error(format!("Sign in to Claude Code again: run `claude` in Terminal and type /login. ({e})"))
+            );
+        }
         assert!(transcript_prompt(&[("a".into(), "b".into())], "c").contains("User: a"));
         assert_eq!(transcript_prompt(&[], "c"), "c");
     }

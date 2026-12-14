@@ -291,6 +291,7 @@ impl Effects {
             np_seek: |s| FX_LOG.with(|l| l.borrow_mut().push(format!("np seek {s}"))),
             np_open: |id| FX_LOG.with(|l| l.borrow_mut().push(format!("np open {id}"))),
             paste_background: |_app, text, type_it| FX_LOG.with(|l| l.borrow_mut().push(format!("bg paste {text} typed={type_it}"))),
+            notify: |title, msg| FX_LOG.with(|l| l.borrow_mut().push(format!("notify {title}: {msg}"))),
             exit: |code| FX_LOG.with(|l| l.borrow_mut().push(format!("exit {code}"))),
             relaunch: |p| FX_LOG.with(|l| l.borrow_mut().push(format!("relaunch {}", p.display()))),
         }
@@ -8688,6 +8689,22 @@ fn translated_run(app: &mut App, run: u64, result: Result<String, String>, targe
 
 fn overlay_point() -> EffectKind {
     EffectKind::Overlay(ferrocast_macos::glow::Target::Point([1.0, 2.0]))
+}
+
+#[test]
+fn a_failed_translation_with_the_launcher_hidden_raises_a_notification() {
+    let mut app = effect_app();
+    app.visible = false;
+    let _ = fx_taken();
+    translated_run(&mut app, 0, Err("Sign in again".into()), WebTarget::Other);
+    assert_eq!(fx_taken(), vec!["notify Ferrocast: Translation failed: Sign in again".to_string()]);
+    assert_eq!(app.toast.as_ref().map(|(t, _)| t.as_str()), Some("Translation failed: Sign in again"));
+
+    // with the launcher open the toast is enough: no notification
+    app.visible = true;
+    translated_run(&mut app, 0, Err("Sign in again".into()), WebTarget::Other);
+    assert!(fx_taken().is_empty());
+    assert_eq!(app.toast.as_ref().map(|(t, _)| t.as_str()), Some("Translation failed: Sign in again"));
 }
 
 #[test]
