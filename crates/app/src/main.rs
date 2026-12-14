@@ -2,6 +2,7 @@ mod app;
 mod app_hide;
 mod app_trash;
 mod capture_ctl;
+mod cli;
 mod clipboard_policy;
 mod editor_ctl;
 mod editor_export;
@@ -28,6 +29,11 @@ mod ui;
 pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn main() -> eframe::Result {
+    // `ferrocast <subcommand>` answers and exits; it never takes the instance lock or opens a window.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = cli::run(&args) {
+        std::process::exit(code);
+    }
     // First thing, before AppKit finishes launching: a ferrocast:// URL that launches the app is
     // delivered during that step and is buffered until the Notes callbacks are installed.
     ferrocast_macos::url_scheme::init();

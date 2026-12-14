@@ -291,6 +291,8 @@ pub struct Settings {
     pub snippet_disabled_apps: Vec<String>,
     pub script_directories: Vec<String>,
     pub file_search_in_root: bool,
+    /// Also match the text inside files, not only their names (Spotlight does both).
+    pub file_search_content: bool,
     pub rem_px: f64,
     pub window_gap: f64,
     /// Automatic window tiling. Off until the user turns it on: it moves their windows.
@@ -487,6 +489,7 @@ impl Default for Settings {
             snippet_disabled_apps: vec!["com.1password.1password".into(), "com.apple.keychainaccess".into()],
             script_directories: vec![],
             file_search_in_root: true,
+            file_search_content: true,
             rem_px: 16.0,
             window_gap: 0.0,
             tiling_enabled: false,

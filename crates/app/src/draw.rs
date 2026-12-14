@@ -211,8 +211,9 @@ impl eframe::App for App {
             if self.query_changed_at.elapsed() >= Duration::from_millis(200) {
                 self.files_req = q.clone();
                 let bus = self.bus.clone();
+                let contents = self.settings.file_search_content;
                 std::thread::spawn(move || {
-                    let r = ferrocast_macos::files::search(&q, 30);
+                    let r = ferrocast_macos::files::search(&q, 30, contents);
                     bus.send(Msg::Files(q, r));
                 });
             } else {
@@ -7548,6 +7549,7 @@ impl App {
                                 segmented(ui, pal, &mut s.sensitivity, &[(S::Low, "Low"), (S::Medium, "Medium"), (S::High, "High")]);
                             });
                             row(ui, pal, "Include files", "Show Spotlight file results after apps and commands.", |ui| toggle(ui, pal, &mut s.file_search_in_root));
+                            row(ui, pal, "Search file contents", "Files whose text matches the query, after name matches.", |ui| toggle(ui, pal, &mut s.file_search_content));
                             row(ui, pal, "Web search fallback", "Used by “Search the web for …”. {query} is replaced.", |ui| {
                                 field(ui, pal, &mut s.fallback_search_url, 470.0, "https://…?q={query}", false);
                             });

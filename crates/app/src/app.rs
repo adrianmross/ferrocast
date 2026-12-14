@@ -1031,6 +1031,9 @@ pub struct App {
     rx: Receiver<Msg>,
     store: Store,
     settings: Settings,
+    /// mtime of settings.json as last loaded or written by us; another mtime means it was
+    /// edited outside — the `ferrocast` CLI, a sync — and is adopted on `show`.
+    settings_mtime: Option<std::time::SystemTime>,
     snippets: Vec<Snippet>,
     quicklinks: Vec<Quicklink>,
     notes: Vec<Note>,
@@ -1388,6 +1391,7 @@ impl App {
             shared,
             bus,
             rx,
+            settings_mtime: settings_file_mtime(&store),
             store,
             settings: data.settings,
             snippets: data.snippets,
@@ -1689,6 +1693,30 @@ impl App {
         let v = self.settings.clone();
         self.persist("settings.json", &v);
         self.apply_settings();
+    }
+
+    /// settings.json edited outside — the `ferrocast` CLI, a sync — is adopted when the launcher
+    /// is next shown; a debounced save still pending means our in-memory copy is newer and wins.
+    fn reload_settings_if_changed(&mut self) {
+        if self.pending_saves.settings.is_some() {
+            return;
+        }
+        let mtime = settings_file_mtime(&self.store);
+        if mtime == self.settings_mtime {
+            return;
+        }
+        self.settings_mtime = mtime;
+        let s: Settings = self.store.load("settings.json");
+        if s == self.settings {
+            return;
+        }
+        self.settings = s;
+        self.apply_settings();
+        if let Some(h) = self.hotkeys.as_mut() {
+            for e in h.apply(&self.settings) {
+                instance::log(&self.store.root, &format!("hotkey on settings reload: {e}"));
+            }
+        }
     }
 
     /// Like `save_settings`, for a stream of edits: applied now, written after a pause (or when the
@@ -2255,6 +2283,7 @@ impl App {
     // ------------------------------------------------------------- show/hide
 
     fn show(&mut self) {
+        self.reload_settings_if_changed();
         let exe = instance::running_exe().unwrap_or_default();
         self.check_updates_on_open_via(now_secs(), exe, services::update_check_background);
         self.sec_dirty = true;
@@ -2369,6 +2398,9 @@ impl App {
             }
         };
         self.sync_mark(name);
+        if ok && name == "settings.json" {
+            self.settings_mtime = settings_file_mtime(&self.store);
+        }
         ok
     }
 
@@ -8252,6 +8284,11 @@ pub(crate) fn tilde_home(dir: &std::path::Path, home: Option<&std::path::Path>) 
         Some(rest) => format!("~/{}", rest.display()),
         None => dir.to_string_lossy().to_string(),
     }
+}
+
+/// The mtime of settings.json as stored, or `None` when unreadable or absent.
+fn settings_file_mtime(store: &ferrocast_core::storage::Store) -> Option<std::time::SystemTime> {
+    std::fs::metadata(store.path("settings.json")).and_then(|m| m.modified()).ok()
 }
 
 fn file_item(p: &std::path::Path) -> Item {

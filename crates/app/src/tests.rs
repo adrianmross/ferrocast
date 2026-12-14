@@ -63,6 +63,7 @@ fn fixture() -> App {
         rx,
         store: store.clone(),
         settings,
+        settings_mtime: None,
         snippets: vec![],
         quicklinks: vec![],
         notes: vec![],
@@ -745,6 +746,32 @@ fn an_app_hidden_by_path_is_dropped_like_a_bundle_id_hide() {
     app.bus.tx.send(Msg::Files("x".into(), vec![shim.clone()])).unwrap();
     app.drain();
     assert!(app.files.1.is_empty());
+}
+
+#[test]
+fn settings_edited_outside_are_adopted_on_show() {
+    let mut app = fixture();
+    let mut s = Settings::default();
+    s.command_mut("app:com.example.x").disabled = true;
+    app.store.save("settings.json", &s).unwrap();
+    app.settings_mtime = None; // pretend this write is new to us
+    app.reload_settings_if_changed();
+    assert!(app.settings.is_disabled("app:com.example.x"));
+    let mtime = app.settings_mtime;
+    app.reload_settings_if_changed();
+    assert_eq!(app.settings_mtime, mtime, "an unchanged file is not read twice");
+}
+
+#[test]
+fn a_pending_save_wins_over_an_external_edit() {
+    let mut app = fixture();
+    app.pending_saves.settings = Some(Instant::now());
+    let mut s = Settings::default();
+    s.command_mut("app:com.example.x").disabled = true;
+    app.store.save("settings.json", &s).unwrap();
+    app.settings_mtime = None;
+    app.reload_settings_if_changed();
+    assert!(!app.settings.is_disabled("app:com.example.x"), "the unsaved in-memory copy wins");
 }
 
 #[test]

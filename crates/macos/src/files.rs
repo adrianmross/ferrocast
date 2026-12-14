@@ -4,16 +4,8 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-/// Search files by name using Spotlight. Returns at most `limit` paths.
-pub fn search(query: &str, limit: usize) -> Vec<PathBuf> {
-    let q = query.trim();
-    if q.len() < 2 {
-        return vec![];
-    }
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-    let Ok(mut child) =
-        Command::new("/usr/bin/mdfind").arg("-onlyin").arg(&home).arg("-name").arg(q).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
-    else {
+fn mdfind(args: &[&str], limit: usize) -> Vec<PathBuf> {
+    let Ok(mut child) = Command::new("/usr/bin/mdfind").args(args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
         return vec![];
     };
     let mut out = vec![];
@@ -31,12 +23,36 @@ pub fn search(query: &str, limit: usize) -> Vec<PathBuf> {
     }
     let _ = child.kill();
     let _ = child.wait();
-    // Prefer names that start with the query, then shorter paths.
-    let ql = q.to_lowercase();
+    out
+}
+
+/// Prefer names that start with the query, then shorter paths.
+fn rank_names(out: &mut Vec<PathBuf>, ql: &str) {
     out.sort_by_key(|p| {
         let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        (!name.starts_with(&ql), name != ql, p.components().count())
+        (!name.starts_with(ql), name != ql, p.components().count())
     });
+}
+
+/// Search files by name using Spotlight. With `include_contents` the full-text index is asked too
+/// and its hits follow the name matches (never duplicated), as Spotlight mixes them.
+/// Returns at most `limit` paths.
+pub fn search(query: &str, limit: usize, include_contents: bool) -> Vec<PathBuf> {
+    let q = query.trim();
+    if q.len() < 2 {
+        return vec![];
+    }
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let home_s = home.to_string_lossy().to_string();
+    let mut out = mdfind(&["-onlyin", &home_s, "-name", q], limit);
+    let ql = q.to_lowercase();
+    rank_names(&mut out, &ql);
+    if include_contents {
+        let mut content = mdfind(&["-onlyin", &home_s, q], limit);
+        rank_names(&mut content, &ql);
+        let seen: std::collections::HashSet<PathBuf> = out.iter().cloned().collect();
+        out.extend(content.into_iter().filter(|p| !seen.contains(p)));
+    }
     out.truncate(limit);
     out
 }
